@@ -1,4 +1,4 @@
-import { createClient } from "@insforge/sdk";
+import { GoogleGenAI } from "@google/genai";
 import { jsonrepair } from "jsonrepair";
 import { z } from "zod";
 
@@ -10,23 +10,35 @@ const AI_COMMENT_LIMIT = 3;
 
 const sourceThreadSchema = z.object({
   title: z.string().trim().min(1),
-  thread_url: z.string().trim().url(),
+  thread_url: z.string().trim().min(1),
 });
 
 const ideaSchema = z.object({
   idea_name: z.string().trim().min(1),
   problem: z.string().trim().min(1),
-  demand_level: z.enum(["Low", "Medium", "High"]),
+  demand_level: z.string().trim().transform(val => {
+    const l = val.toLowerCase();
+    if (l.includes("high")) return "High";
+    if (l.includes("medium") || l.includes("med")) return "Medium";
+    if (l.includes("low")) return "Low";
+    return "Medium";
+  }).pipe(z.enum(["Low", "Medium", "High"])),
   existing_solutions: z.array(z.string().trim()).default([]),
   similar_competitors: z.array(z.string().trim()).default([]),
   user_complaints: z.array(z.string().trim()).default([]),
   opportunity: z.string().trim().min(1),
-  monetization_model: z.string().trim().min(1),
-  pricing_hint: z.string().trim().min(1),
-  revenue_potential: z.string().trim().min(1),
-  go_to_market: z.string().trim().min(1),
+  monetization_model: z.string().trim().optional().default(""),
+  pricing_hint: z.string().trim().optional().default(""),
+  revenue_potential: z.string().trim().optional().default(""),
+  go_to_market: z.string().trim().optional().default(""),
   score: z.coerce.number().min(0).max(10),
-  verdict: z.enum(["Weak", "Decent", "Strong"]),
+  verdict: z.string().trim().transform(val => {
+    const l = val.toLowerCase();
+    if (l.includes("strong")) return "Strong";
+    if (l.includes("decent")) return "Decent";
+    if (l.includes("weak")) return "Weak";
+    return "Decent";
+  }).pipe(z.enum(["Weak", "Decent", "Strong"])),
   source_threads: z.array(sourceThreadSchema).min(1).max(3),
 });
 
@@ -84,47 +96,13 @@ OUTPUT STRICT JSON:
 Do NOT return text outside JSON.
 Keep output concise but meaningful.`;
 
-function extractMessageContent(response: unknown): string {
-  const record = response as Record<string, unknown>;
-
-  const directContent =
-    (record?.choices as Array<Record<string, unknown>> | undefined)?.[0]?.message &&
-    typeof ((record.choices as Array<Record<string, unknown>>)[0].message as Record<string, unknown>).content === "string"
-      ? (((record.choices as Array<Record<string, unknown>>)[0].message as Record<string, unknown>).content as string)
-      : undefined;
-
-  if (directContent) {
-    return directContent;
-  }
-
-  const nestedData = record?.data as Record<string, unknown> | undefined;
-  const nestedChoices = nestedData?.choices as Array<Record<string, unknown>> | undefined;
-
-  if (
-    nestedChoices?.[0]?.message &&
-    typeof (nestedChoices[0].message as Record<string, unknown>).content === "string"
-  ) {
-    return (nestedChoices[0].message as Record<string, unknown>).content as string;
-  }
-
-  if (typeof nestedData?.response === "string") {
-    return nestedData.response;
-  }
-
-  if (typeof record?.response === "string") {
-    return record.response;
-  }
-
-  throw new Error("Insforge AI response did not contain a readable message payload.");
-}
-
 function parseJsonArray(raw: string): SaasIdea[] {
   const withoutCodeFence = raw.replace(/```json|```/gi, "").trim();
   const start = withoutCodeFence.indexOf("[");
   const end = withoutCodeFence.lastIndexOf("]");
 
   if (start === -1 || end === -1 || end < start) {
-    throw new Error("Insforge AI response did not include a JSON array.");
+    throw new Error("AI response did not include a JSON array.");
   }
 
   const candidate = withoutCodeFence.slice(start, end + 1);
@@ -137,8 +115,8 @@ function parseJsonArray(raw: string): SaasIdea[] {
     } catch (repairError) {
       throw new Error(
         repairError instanceof Error
-          ? `Failed to parse Insforge AI JSON: ${repairError.message}`
-          : "Failed to parse Insforge AI JSON.",
+          ? `Failed to parse AI JSON: ${repairError.message}`
+          : "Failed to parse AI JSON.",
       );
     }
   }
@@ -172,58 +150,6 @@ function compactStructuredData(data: StructuredRedditData): StructuredRedditData
   return compacted;
 }
 
-async function maybeStoreIdeas(
-  table: string | undefined,
-  subreddit: string,
-  ideas: SaasIdea[],
-): Promise<void> {
-  if (!table) {
-    console.log(`\n💾 [STORAGE] No table configured, skipping persistence`);
-    return;
-  }
-  
-  if (ideas.length === 0) {
-    console.log(`\n💾 [STORAGE] No ideas to store`);
-    return;
-  }
-  
-  console.log(`\n💾 [STORAGE] Persisting ${ideas.length} ideas to table: ${table}`);
-
-  const { insforgeApiKey, insforgeUrl, insforgeTimeoutMs } = getServerEnv();
-  const insforge = createClient({
-    baseUrl: insforgeUrl,
-    anonKey: insforgeApiKey,
-    isServerMode: true,
-    timeout: insforgeTimeoutMs,
-    retryCount: 1,
-    headers: {
-      Authorization: `Bearer ${insforgeApiKey}`,
-      "X-API-Key": insforgeApiKey,
-    },
-  });
-
-  try {
-    const records = ideas.map((idea) => ({
-      subreddit,
-      ...idea,
-      analyzed_at: new Date().toISOString(),
-    }));
-    
-    console.log(`   📊 Record details:`);
-    console.log(`      Subreddit: ${subreddit}`);
-    console.log(`      Ideas: ${ideas.length}`);
-    console.log(`      Timestamp: ${records[0].analyzed_at}`);
-    
-    await insforge.database.from(table).insert(records);
-    
-    console.log(`   ✅ Successfully stored ${ideas.length} ideas`);
-  } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-    console.error(`   ⚠️  Storage failed (non-blocking): ${errorMsg}`);
-    // Optional persistence should never block the core workflow.
-  }
-}
-
 export async function analyzeWithAI(data: StructuredRedditData): Promise<SaasIdea[]> {
   console.log(`\n\n${'='.repeat(80)}`);
   console.log(`🤖 [AI ANALYSIS] Starting idea generation...`);
@@ -235,58 +161,37 @@ export async function analyzeWithAI(data: StructuredRedditData): Promise<SaasIde
   const env = getServerEnv();
   
   console.log(`\n⚙️  [CONFIG]`);
-  console.log(`   Insforge URL: ${env.insforgeUrl}`);
-  console.log(`   Model: ${env.insforgeModel}`);
-  console.log(`   Timeout: ${env.insforgeTimeoutMs}ms`);
-  console.log(`   Results Table: ${env.insforgeResultsTable || 'Not configured'}`);
+  console.log(`   Model: ${env.geminiModel}`);
   
   const compactData = compactStructuredData(data);
   const payloadSize = JSON.stringify(compactData).length;
   console.log(`   Payload Size: ${payloadSize} bytes (${(payloadSize / 1024).toFixed(2)} KB)`);
   
-  console.log(`\n🔧 [CLIENT] Creating Insforge client...`);
-  const insforge = createClient({
-    baseUrl: env.insforgeUrl,
-    anonKey: env.insforgeApiKey,
-    isServerMode: true,
-    timeout: env.insforgeTimeoutMs,
-    retryCount: 1,
-    headers: {
-      Authorization: `Bearer ${env.insforgeApiKey}`,
-      "X-API-Key": env.insforgeApiKey,
-    },
-  });
+  console.log(`\n🔧 [CLIENT] Creating Google GenAI client...`);
+  const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
   console.log(`   ✅ Client created`);
 
   console.log(`\n🚀 [API CALL] Sending request to AI...`);
-  console.log(`   Model: ${env.insforgeModel}`);
+  console.log(`   Model: ${env.geminiModel}`);
   console.log(`   Temperature: 0.2`);
-  console.log(`   Max Tokens: 2200`);
   console.log(`   System Prompt Length: ${SYSTEM_PROMPT.length} chars`);
   console.log(`   User Content Length: ${JSON.stringify(compactData).length} chars`);
   
   const requestStart = Date.now();
-  const response = await insforge.ai.chat.completions.create({
-    model: env.insforgeModel,
-    temperature: 0.2,
-    maxTokens: 2200,
-    messages: [
-      {
-        role: "system",
-        content: SYSTEM_PROMPT,
-      },
-      {
-        role: "user",
-        content: JSON.stringify(compactData),
-      },
-    ],
-  } as never);
+  const response = await ai.models.generateContent({
+      model: env.geminiModel,
+      contents: JSON.stringify(compactData),
+      config: {
+        systemInstruction: SYSTEM_PROMPT,
+        temperature: 0.2,
+      }
+  });
   
   const requestElapsed = Date.now() - requestStart;
   console.log(`   ⏱️  AI Response Time: ${requestElapsed}ms (${(requestElapsed / 1000).toFixed(2)}s)`);
 
   console.log(`\n📤 [RESPONSE] Processing AI response...`);
-  const rawContent = extractMessageContent(response);
+  const rawContent = response.text || "";
   console.log(`   Raw Content Length: ${rawContent.length} chars`);
   console.log(`   First 100 chars: ${rawContent.slice(0, 100).replace(/\n/g, ' ')}...`);
   
@@ -322,8 +227,6 @@ export async function analyzeWithAI(data: StructuredRedditData): Promise<SaasIde
   console.log(`   Medium Demand: ${ideas.filter(i => i.demand_level === 'Medium').length}`);
   console.log(`   Low Demand: ${ideas.filter(i => i.demand_level === 'Low').length}`);
   console.log(`${'='.repeat(80)}\n`);
-  
-  await maybeStoreIdeas(env.insforgeResultsTable, data.subreddit, ideas);
 
   return ideas;
 }

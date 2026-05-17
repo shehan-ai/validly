@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 
-import type { AnalyzeIdeasResponse, RedditPost, SaasIdea } from "@/lib/types";
+import { IdeaCard } from "@/components/idea-card";
+import { SourcePill } from "@/components/source-pill";
+import type { AnalyzeIdeasResponse } from "@/lib/types";
 
 const EXAMPLE_SUBREDDITS = ["saas", "smallbusiness", "freelance", "marketing"];
 const LOADING_PHASES = [
-  "Scraping this week’s top Reddit threads.",
+  "Scraping this week's top Reddit threads.",
   "Opening the strongest discussions and extracting comment signal.",
   "Grouping complaints into repeatable product opportunities.",
   "Scoring ideas and packaging the final market gaps.",
@@ -17,173 +19,6 @@ const FINAL_PHASE_BREAKDOWN = [
   "Estimating pricing, revenue potential, and go-to-market.",
   "Linking each idea back to source Reddit threads.",
 ];
-
-function scoreTone(score: number): string {
-  if (score >= 8) {
-    return "border-emerald-300 bg-emerald-50 text-emerald-700";
-  }
-
-  if (score >= 5) {
-    return "border-amber-300 bg-amber-50 text-amber-700";
-  }
-
-  return "border-rose-300 bg-rose-50 text-rose-700";
-}
-
-function Field({
-  label,
-  value,
-}: {
-  label: string;
-  value: string | string[];
-}) {
-  const values = Array.isArray(value) ? value.filter(Boolean) : [value];
-
-  if (values.length === 0) {
-    return null;
-  }
-
-  return (
-    <div className="space-y-2">
-      <p className="font-mono text-[0.72rem] uppercase tracking-[0.24em] text-slate-500">
-        {label}
-      </p>
-      <div className="flex flex-wrap gap-2 text-sm leading-6 text-slate-700">
-        {Array.isArray(value)
-          ? values.map((item) => (
-              <span
-                key={`${label}-${item}`}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1"
-              >
-                {item}
-              </span>
-            ))
-          : <p>{value}</p>}
-      </div>
-    </div>
-  );
-}
-
-function LinkField({
-  label,
-  items,
-}: {
-  label: string;
-  items: Array<{ title: string; thread_url: string }>;
-}) {
-  if (items.length === 0) {
-    return null;
-  }
-
-  return (
-    <div className="space-y-2">
-      <p className="font-mono text-[0.72rem] uppercase tracking-[0.24em] text-slate-500">
-        {label}
-      </p>
-      <div className="space-y-2 text-sm leading-6 text-slate-700">
-        {items.map((item, index) => (
-          <a
-            key={`${item.thread_url}-${index}`}
-            href={item.thread_url}
-            target="_blank"
-            rel="noreferrer"
-            className="block rounded-2xl border border-slate-200 bg-white px-4 py-3 transition hover:border-slate-300 hover:bg-slate-50"
-            title={item.title}
-          >
-            <span className="line-clamp-2 font-medium text-slate-800">{item.title}</span>
-          </a>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function SourcePill({ title, url }: { title: string; url: string }) {
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noreferrer"
-      className="block rounded-2xl border border-slate-200 bg-white px-4 py-3 transition hover:border-slate-300 hover:bg-slate-50"
-      title={title}
-    >
-      <span className="line-clamp-2 text-sm font-medium leading-6 text-slate-800">{title}</span>
-    </a>
-  );
-}
-
-function IdeaCard({ idea }: { idea: SaasIdea }) {
-  return (
-    <article className="glass-panel rounded-[28px] p-6 sm:p-7">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-2">
-          <p className="font-mono text-[0.72rem] uppercase tracking-[0.24em] text-slate-500">
-            {idea.verdict} Signal
-          </p>
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-            {idea.idea_name}
-          </h2>
-        </div>
-        <div
-          className={`inline-flex items-center rounded-full border px-4 py-2 text-sm font-semibold ${scoreTone(
-            idea.score,
-          )}`}
-        >
-          Score {idea.score}/10
-        </div>
-      </div>
-
-      <div className="mt-6 grid gap-5">
-        <Field label="Problem" value={idea.problem} />
-        <Field label="Demand" value={idea.demand_level} />
-        <Field label="Existing Solutions" value={idea.existing_solutions} />
-        <Field label="Similar Competitors" value={idea.similar_competitors} />
-        <Field label="User Complaints" value={idea.user_complaints} />
-        <Field label="Opportunity" value={idea.opportunity} />
-        <Field label="Monetization" value={idea.monetization_model} />
-        <Field label="Pricing Hint" value={idea.pricing_hint} />
-        <Field label="Revenue Potential" value={idea.revenue_potential} />
-        <Field label="Go To Market" value={idea.go_to_market} />
-        <LinkField label="Source Threads" items={idea.source_threads} />
-      </div>
-    </article>
-  );
-}
-
-function ThreadCard({ post }: { post: RedditPost }) {
-  return (
-    <article className="glass-panel rounded-[24px] p-5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-2">
-          <p className="font-mono text-[0.68rem] uppercase tracking-[0.22em] text-slate-500">
-            Source Thread
-          </p>
-          <h3 className="text-lg font-semibold leading-7 text-slate-900">{post.title}</h3>
-        </div>
-        <a
-          href={post.threadUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="shrink-0 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50"
-        >
-          Open Thread
-        </a>
-      </div>
-
-      <div className="mt-4 space-y-3">
-        {post.comments.length > 0 ? post.comments.map((comment) => (
-          <div key={`${post.permalink}-${comment}`} className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-600">
-            {comment}
-          </div>
-        )) : (
-          <p className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-500">
-            No comments were extracted for this thread, but the title still contributed to the analysis.
-          </p>
-        )}
-      </div>
-    </article>
-  );
-}
 
 export default function Home() {
   const [subreddit, setSubreddit] = useState("saas");

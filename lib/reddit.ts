@@ -1,5 +1,8 @@
 import * as cheerio from "cheerio";
 import type { AnyNode } from "domhandler";
+import dns from "node:dns";
+
+dns.setDefaultResultOrder("ipv4first");
 
 import { getServerEnv } from "@/lib/env";
 import type { RedditPost, StructuredRedditData } from "@/lib/types";

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { analyzeWithAI } from "@/lib/insforge";
+import { prisma } from "@/lib/db";
+import { analyzeWithAI } from "@/lib/gemini";
 import { structureRedditData } from "@/lib/reddit";
 
 export const runtime = "nodejs";
@@ -11,9 +12,17 @@ const requestSchema = z.object({
   subreddit: z
     .string()
     .trim()
-    .min(1, "Subreddit is required")
-    .max(50, "Subreddit is too long")
-    .regex(/^[A-Za-z0-9_]+$/, "Use a subreddit name without /r/ or spaces"),
+    .transform((val) => {
+      const parsed = val.replace(/^(?:https?:\/\/(?:www\.)?reddit\.com)?\/?r\//i, "");
+      return parsed.split('/')[0].trim();
+    })
+    .pipe(
+      z
+        .string()
+        .min(1, "Subreddit is required")
+        .max(50, "Subreddit is too long")
+        .regex(/^[A-Za-z0-9_]+$/, "Invalid subreddit name")
+    ),
 });
 
 function getErrorMessage(error: unknown): string {
@@ -39,7 +48,17 @@ export async function POST(request: Request) {
     const ideas = await analyzeWithAI(source);
     console.log(`[API] Generated ${ideas.length} ideas`);
 
+    const run = await prisma.analysisRun.create({
+      data: {
+        subreddit: source.subreddit,
+        posts: JSON.stringify(source.posts),
+        ideas: JSON.stringify(ideas),
+      },
+    });
+    console.log(`[API] Saved run ${run.id}`);
+
     return NextResponse.json({
+      id: run.id,
       subreddit: source.subreddit,
       source,
       ideas,
